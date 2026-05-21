@@ -373,14 +373,20 @@ describe("BrowserManager", () => {
     const firstId = manager.createBrowser()
     const secondId = manager.createBrowser()
 
-    await navigate("first.example", firstId)
-    await navigate("active.example")
+    await expect(navigate("first.example", firstId)).resolves.toBe(true)
+    await expect(navigate("active.example")).resolves.toBe(true)
 
     expect(calls.loadURL).toEqual([
       { viewId: viewInstances[0]?.id, url: "https://first.example" },
       { viewId: viewInstances[1]?.id, url: "https://active.example" },
     ])
     expect(manager.getActiveBrowserId()).toBe(secondId)
+  })
+
+  test("navigate returns false for missing explicit browser ids", async () => {
+    await expect(navigate("missing.example", "missing-browser")).resolves.toBe(false)
+
+    expect(calls.loadURL).toEqual([])
   })
 
   test("routes page script automation to explicit browser ids and active browser by default", async () => {
@@ -464,6 +470,14 @@ describe("BrowserManager", () => {
     ])
   })
 
+  test("click returns the DOM action result", async () => {
+    executeJavaScriptImpl = () => Promise.resolve(false)
+    await expect(click("button.missing")).resolves.toBe(false)
+
+    executeJavaScriptImpl = () => Promise.resolve(true)
+    await expect(click("button.checkout")).resolves.toBe(true)
+  })
+
   test("typeText uses native value setters and dispatches bubbling input and change events", async () => {
     await typeText("input.email", "hello@example.com")
     const typeScript = calls.executeJavaScript.at(-1)
@@ -494,6 +508,14 @@ describe("BrowserManager", () => {
       ["input", true],
       ["change", true],
     ])
+  })
+
+  test("typeText returns the DOM action result", async () => {
+    executeJavaScriptImpl = () => Promise.resolve(false)
+    await expect(typeText("input.missing", "hello")).resolves.toBe(false)
+
+    executeJavaScriptImpl = () => Promise.resolve(true)
+    await expect(typeText("input.email", "hello")).resolves.toBe(true)
   })
 
   test("dragElement routes to explicit browser ids and active browser by default", async () => {

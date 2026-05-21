@@ -10,7 +10,10 @@ import type { BrowserAnnotationDetail, BrowserConsoleEntry, BrowserInspectResult
 import { usePrompt, type ImageAttachmentPart } from "@/context/prompt"
 import { BrowserPanelTabs } from "./BrowserPanelTabs"
 import { BrowserPanelToolbar } from "./BrowserPanelToolbar"
+import { getBrowserViewportLayout, type BrowserViewportMode } from "./browser-viewport"
 import "./BrowserPanel.css"
+
+export { getBrowserPanelBounds } from "./browser-viewport"
 
 type BrowserPanelController = {
   opened: () => boolean
@@ -18,12 +21,26 @@ type BrowserPanelController = {
   close: () => void
 }
 
-export function getBrowserPanelBounds(bounds: Pick<DOMRect, "height" | "left" | "top" | "width">) {
+type BrowserViewportElement = {
+  boundingBox: {
+    height: number
+    width: number
+    x: number
+    y: number
+  }
+}
+
+function getAnnotationMarkerPosition(element: BrowserViewportElement, offset: { x: number; y: number }) {
   return {
-    x: Math.max(0, Math.round(bounds.left)),
-    y: Math.max(0, Math.round(bounds.top)),
-    width: Math.max(0, Math.round(bounds.width)),
-    height: Math.max(0, Math.round(bounds.height)),
+    left: `${element.boundingBox.x + offset.x}px`,
+    top: `${element.boundingBox.y + offset.y}px`,
+  }
+}
+
+function getPendingAnnotationPosition(element: BrowserViewportElement, offset: { x: number; y: number }) {
+  return {
+    left: `${element.boundingBox.x + element.boundingBox.width + 8 + offset.x}px`,
+    top: `${element.boundingBox.y + offset.y}px`,
   }
 }
 
@@ -79,8 +96,12 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
     selectionPending: false,
     screenshotCaptured: false,
     view: "page" as "page" | "console",
+    viewportOffsetX: 0,
+    viewportOffsetY: 0,
+    viewportMode: "desktop" as BrowserViewportMode,
   })
   let view: HTMLDivElement | undefined
+  let pageView: HTMLDivElement | undefined
   let pageSwitchButton: HTMLButtonElement | undefined
   let consoleSwitchButton: HTMLButtonElement | undefined
   let screenshotButton: HTMLButtonElement | undefined
@@ -163,19 +184,15 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
       marker.className = "browser-annotation-marker"
       marker.textContent = `${index + 1}`
       marker.setAttribute("aria-label", `Annotation ${index + 1}`)
-      marker.style.left = `${annotation.element.boundingBox.x}px`
-      marker.style.top = `${annotation.element.boundingBox.y}px`
+      Object.assign(marker.style, getAnnotationMarkerPosition(annotation.element, { x: state.viewportOffsetX, y: state.viewportOffsetY }))
       overlay.append(marker)
     })
   }
 
   const pendingAnnotationPosition = () => {
     const pending = pendingAnnotation()
-    if (!pending) return { left: "12px", top: "12px" }
-    return {
-      left: `${pending.element.boundingBox.x + pending.element.boundingBox.width + 8}px`,
-      top: `${pending.element.boundingBox.y}px`,
-    }
+    if (!pending) return { left: `${12 + state.viewportOffsetX}px`, top: `${12 + state.viewportOffsetY}px` }
+    return getPendingAnnotationPosition(pending.element, { x: state.viewportOffsetX, y: state.viewportOffsetY })
   }
 
   const submitPendingAnnotation = () => {
@@ -256,8 +273,11 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
     if (!api || !panelOpen() || browserBlocked() || state.view !== "page" || !view) return
     if (browserId && api.setActiveBrowser && activatedBrowserId !== browserId) return
 
-    const bounds = view.getBoundingClientRect()
-    api.setBounds(getBrowserPanelBounds(bounds), browserId)
+    const layout = getBrowserViewportLayout(view.getBoundingClientRect(), state.viewportMode)
+    setState("viewportOffsetX", layout.offset.x)
+    setState("viewportOffsetY", layout.offset.y)
+    Object.entries(layout.style).map((entry) => pageView?.style.setProperty(entry[0], entry[1]))
+    api.setBounds(layout.bounds, browserId)
   }
 
   const activateAndSyncBrowser = async () => {
@@ -322,6 +342,11 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
   const selectView = (nextView: "page" | "console") => {
     setState("view", nextView)
     if (nextView === "console") hideBrowser()
+  }
+
+  const toggleViewportMode = () => {
+    setState("viewportMode", state.viewportMode === "desktop" ? "mobile" : "desktop")
+    queueMicrotask(syncBounds)
   }
 
   const clearConsoleMessages = async () => {
@@ -551,6 +576,7 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
     screenshotButton?.setAttribute("title", state.screenshotCaptured ? "Screenshot captured" : "Take screenshot")
     screenshotButton?.classList.toggle("browser-panel-button-captured", state.screenshotCaptured)
     annotationButton?.setAttribute("aria-pressed", annotations.store.inspectMode ? "true" : "false")
+    if (annotationEditor) Object.assign(annotationEditor.style, pendingAnnotationPosition())
     renderAnnotationMarkers()
     updateAnnotationCount()
   })
@@ -578,6 +604,34 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
     wasOpen = true
   })
 
+  const renderToolbar = (viewportMode: BrowserViewportMode) => (
+    <BrowserPanelToolbar
+      open={panelOpen()}
+      draftUrl={state.draftUrl}
+      isLoading={state.isLoading}
+      canGoBack={state.canGoBack}
+      canGoForward={state.canGoForward}
+      inspectMode={annotations.store.inspectMode}
+      inspectButtonRef={(element) => (annotationButton = element)}
+      inspectDisabled={state.selectionPending && !annotations.store.inspectMode}
+      screenshotCaptured={state.screenshotCaptured}
+      screenshotButtonRef={(element) => (screenshotButton = element)}
+      count={annotationItems().length}
+      countRef={(element) => (annotationCount = element)}
+      viewportMode={viewportMode}
+      onDraftUrlChange={(value) => setState("draftUrl", value)}
+      onOpen={(_event?: Event) => runSafely(open())}
+      onClose={(_event?: Event) => runSafely(close())}
+      onBack={(_event?: Event) => runSafely(goBack())}
+      onForward={(_event?: Event) => runSafely(goForward())}
+      onReload={(_event?: Event) => runSafely(reloadPage())}
+      onScreenshot={(_event?: Event) => runSafely(takeScreenshot())}
+      onNavigate={(_event?: Event) => runSafely(open())}
+      onInspect={(_event?: Event) => runSafely(startInspect())}
+      onViewportModeToggle={() => toggleViewportMode}
+    />
+  )
+
   if (!state.available) return null
 
   return (
@@ -589,29 +643,9 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
         onNewTab={() => runSafely(newTab())}
         onCloseTab={(id) => runSafely(closeTab(id))}
       />
-      <BrowserPanelToolbar
-        open={panelOpen()}
-        draftUrl={state.draftUrl}
-        isLoading={state.isLoading}
-        canGoBack={state.canGoBack}
-        canGoForward={state.canGoForward}
-        inspectMode={annotations.store.inspectMode}
-        inspectButtonRef={(element) => (annotationButton = element)}
-        inspectDisabled={state.selectionPending && !annotations.store.inspectMode}
-        screenshotCaptured={state.screenshotCaptured}
-        screenshotButtonRef={(element) => (screenshotButton = element)}
-        count={annotationItems().length}
-        countRef={(element) => (annotationCount = element)}
-        onDraftUrlChange={(value) => setState("draftUrl", value)}
-        onOpen={(_event?: Event) => runSafely(open())}
-        onClose={(_event?: Event) => runSafely(close())}
-        onBack={(_event?: Event) => runSafely(goBack())}
-        onForward={(_event?: Event) => runSafely(goForward())}
-        onReload={(_event?: Event) => runSafely(reloadPage())}
-        onScreenshot={(_event?: Event) => runSafely(takeScreenshot())}
-        onNavigate={(_event?: Event) => runSafely(open())}
-        onInspect={(_event?: Event) => runSafely(startInspect())}
-      />
+      <Show when={state.viewportMode === "mobile"} fallback={renderToolbar("desktop")}>
+        {renderToolbar("mobile")}
+      </Show>
 
       <Show when={panelOpen()}>
         <div class="browser-panel-body">
@@ -635,7 +669,11 @@ export function BrowserPanel(props: { panel?: BrowserPanelController } = {}) {
               Console
             </button>
           </div>
-          <div class="browser-page-view" hidden={state.view !== "page"}>
+          <div
+            class={`browser-page-view${state.viewportMode === "mobile" ? " browser-page-view-mobile" : ""}`}
+            hidden={state.view !== "page"}
+            ref={(element) => (pageView = element)}
+          >
             <div ref={(element) => (view = element)} class="browser-panel-view" />
             <div ref={(element) => (annotationOverlay = element)} class="browser-annotation-overlay" aria-label="Browser annotations" />
             <Show when={pendingAnnotation()}>

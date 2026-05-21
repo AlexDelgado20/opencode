@@ -1,4 +1,6 @@
 import type { BrowserConsoleLevel, BrowserId } from "./types"
+import { createBrowserAutomationAdapter } from "./automation-adapter"
+import type { BrowserAutomationAdapter, BrowserAutomationError, BrowserAutomationPayloadResult, BrowserAutomationResult, BrowserScreenshotResult } from "./automation-adapter"
 
 type JsonSchema = {
   type: "object"
@@ -8,8 +10,6 @@ type JsonSchema = {
 }
 
 type BrowserToolInput = Record<string, unknown>
-type BrowserScreenshotResult = { imageBase64: string } | { toPNG: () => Buffer } | null | undefined
-
 export type IntegratedBrowserAgentTool = {
   name: string
   description: string
@@ -18,18 +18,7 @@ export type IntegratedBrowserAgentTool = {
 }
 
 type IntegratedBrowserAgentToolDeps = {
-  navigate: (url: string, browserId?: BrowserId) => Promise<unknown>
-  getSnapshot: (browserId?: BrowserId) => Promise<unknown>
-  getAnnotationData: (selector: string, browserId?: BrowserId) => Promise<unknown>
-  click: (selector: string, browserId?: BrowserId) => Promise<unknown>
-  typeText: (selector: string, text: string, browserId?: BrowserId) => Promise<unknown>
-  screenshot: (browserId?: BrowserId) => Promise<BrowserScreenshotResult>
-  queryConsole: (query: { browserId: BrowserId; levels?: BrowserConsoleLevel[]; limit?: number }) => unknown | Promise<unknown>
-  clearConsole: (browserId?: BrowserId) => number | Promise<number>
-  getActiveBrowserId: () => BrowserId | undefined | Promise<BrowserId | undefined>
-  goBack: (browserId?: BrowserId) => void
-  goForward: (browserId?: BrowserId) => void
-  reload: (browserId?: BrowserId) => void
+  automation: BrowserAutomationAdapter
 }
 
 export const integratedBrowserAgentToolNames = [
@@ -95,10 +84,6 @@ function consoleLimit(input: BrowserToolInput) {
   return input.limit
 }
 
-function currentBrowserId(input: BrowserToolInput) {
-  return browserId(input)
-}
-
 function normalizeScreenshotResult(image: BrowserScreenshotResult) {
   if (!image) throw new Error("Integrated browser screenshot did not return an image")
   if ("imageBase64" in image) return image
@@ -107,66 +92,32 @@ function normalizeScreenshotResult(image: BrowserScreenshotResult) {
   return { imageBase64 }
 }
 
-function createDefaultDeps(): IntegratedBrowserAgentToolDeps {
-  return {
-    async navigate(url, id) {
-      return (await import("./BrowserManager")).navigate(url, id)
-    },
-    async getSnapshot(id) {
-      return (await import("./BrowserManager")).getSnapshot(id)
-    },
-    async getAnnotationData(selector, id) {
-      return (await import("./BrowserManager")).getAnnotationData(selector, id)
-    },
-    async click(selector, id) {
-      return (await import("./BrowserManager")).click(selector, id)
-    },
-    async typeText(selector, text, id) {
-      return (await import("./BrowserManager")).typeText(selector, text, id)
-    },
-    async screenshot(id) {
-      return (await import("./BrowserManager")).getBrowserView(id)?.webContents.capturePage()
-    },
-    async queryConsole(query) {
-      return (await import("./console-store")).queryBrowserConsoleEntries(query)
-    },
-    async clearConsole(id) {
-      return (await import("./console-store")).clearBrowserConsoleEntries(id)
-    },
-    async getActiveBrowserId() {
-      return (await import("./MultiBrowserManager")).getActiveBrowserId()
-    },
-    goBack(id) {
-      import("./BrowserManager").then((manager) => manager.goBack(id))
-    },
-    goForward(id) {
-      import("./BrowserManager").then((manager) => manager.goForward(id))
-    },
-    reload(id) {
-      import("./BrowserManager").then((manager) => manager.reload(id))
-    },
-  }
+function browserAutomationErrorMessage(error: BrowserAutomationError) {
+  const details = [error.reason, error.code === undefined ? undefined : `code ${error.code}`, error.url]
+    .filter((detail) => detail !== undefined && detail !== error.message)
+    .join(", ")
+  if (!details) return `Browser automation failed: ${error.message}`
+  return `Browser automation failed: ${error.message} (${details})`
 }
 
-async function resolveCurrentBrowserId(input: BrowserToolInput, deps: IntegratedBrowserAgentToolDeps) {
-  return currentBrowserId(input) ?? (await deps.getActiveBrowserId())
+function unwrapAutomationResult(result: BrowserAutomationResult) {
+  if (!result.ok) throw new Error(browserAutomationErrorMessage(result.error))
+  return { ok: true }
 }
 
-async function requiredCurrentBrowserId(input: BrowserToolInput, deps: IntegratedBrowserAgentToolDeps) {
-  const id = await resolveCurrentBrowserId(input, deps)
-  if (id) return id
-  throw new Error("browserId is required when no active integrated browser is available")
+function unwrapAutomationPayloadResult<T>(result: BrowserAutomationPayloadResult<T>) {
+  if (!result.ok) throw new Error(browserAutomationErrorMessage(result.error))
+  return result.result
 }
 
-export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): IntegratedBrowserAgentTool[] {
+export function createIntegratedBrowserAgentTools(deps: IntegratedBrowserAgentToolDeps = { automation: createBrowserAutomationAdapter() }): IntegratedBrowserAgentTool[] {
   return [
     {
       name: "browser_navigate",
       description: description("Navigate"),
       inputSchema: schema({ url: { type: "string", description: "URL to open." }, browserId: browserIdProperty }, ["url"]),
       async handler(input) {
-        await deps.navigate(requiredString(input, "url"), await resolveCurrentBrowserId(input, deps))
-        return { ok: true }
+        return unwrapAutomationResult(await deps.automation.navigate({ url: requiredString(input, "url"), browserId: browserId(input) }))
       },
     },
     {
@@ -174,8 +125,7 @@ export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): I
       description: description("Read a page snapshot or inspect one selector"),
       inputSchema: schema({ selector: selectorProperty, browserId: browserIdProperty }),
       handler(input) {
-        if (typeof input.selector === "string" && input.selector) return deps.getAnnotationData(input.selector, browserId(input))
-        return deps.getSnapshot(browserId(input))
+        return deps.automation.inspect({ selector: typeof input.selector === "string" ? input.selector : undefined, browserId: browserId(input) }).then(unwrapAutomationPayloadResult)
       },
     },
     {
@@ -183,8 +133,7 @@ export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): I
       description: description("Click an element"),
       inputSchema: schema({ selector: selectorProperty, browserId: browserIdProperty }, ["selector"]),
       async handler(input) {
-        await deps.click(requiredString(input, "selector"), browserId(input))
-        return { ok: true }
+        return unwrapAutomationResult(await deps.automation.click({ selector: requiredString(input, "selector"), browserId: browserId(input) }))
       },
     },
     {
@@ -192,8 +141,7 @@ export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): I
       description: description("Type text into an element"),
       inputSchema: schema({ selector: selectorProperty, text: { type: "string", description: "Text to type." }, browserId: browserIdProperty }, ["selector", "text"]),
       async handler(input) {
-        await deps.typeText(requiredString(input, "selector"), requiredString(input, "text"), browserId(input))
-        return { ok: true }
+        return unwrapAutomationResult(await deps.automation.type({ selector: requiredString(input, "selector"), text: requiredString(input, "text"), browserId: browserId(input) }))
       },
     },
     {
@@ -201,7 +149,7 @@ export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): I
       description: description("Capture a screenshot"),
       inputSchema: schema({ browserId: browserIdProperty }),
       async handler(input) {
-        return normalizeScreenshotResult(await deps.screenshot(browserId(input)))
+        return normalizeScreenshotResult(unwrapAutomationPayloadResult(await deps.automation.screenshot({ browserId: browserId(input) })))
       },
     },
     {
@@ -213,7 +161,7 @@ export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): I
         limit: { type: "number", description: "Maximum console entries to return." },
       }),
       async handler(input) {
-        return deps.queryConsole({ browserId: await requiredCurrentBrowserId(input, deps), levels: consoleLevels(input), limit: consoleLimit(input) })
+        return unwrapAutomationPayloadResult(await deps.automation.consoleMessages({ browserId: browserId(input), levels: consoleLevels(input), limit: consoleLimit(input) }))
       },
     },
     {
@@ -221,35 +169,31 @@ export function createIntegratedBrowserAgentTools(deps = createDefaultDeps()): I
       description: description("Clear console messages"),
       inputSchema: schema({ browserId: browserIdProperty }),
       async handler(input) {
-        const id = await requiredCurrentBrowserId(input, deps)
-        return { browserId: id, count: await deps.clearConsole(id) }
+        return unwrapAutomationPayloadResult(await deps.automation.consoleClear({ browserId: browserId(input) }))
       },
     },
     {
       name: "browser_back",
       description: description("Go back in history"),
       inputSchema: schema({ browserId: browserIdProperty }),
-      handler(input) {
-        deps.goBack(browserId(input))
-        return Promise.resolve({ ok: true })
+      async handler(input) {
+        return unwrapAutomationResult(await deps.automation.back({ browserId: browserId(input) }))
       },
     },
     {
       name: "browser_forward",
       description: description("Go forward in history"),
       inputSchema: schema({ browserId: browserIdProperty }),
-      handler(input) {
-        deps.goForward(browserId(input))
-        return Promise.resolve({ ok: true })
+      async handler(input) {
+        return unwrapAutomationResult(await deps.automation.forward({ browserId: browserId(input) }))
       },
     },
     {
       name: "browser_reload",
       description: description("Reload the page"),
       inputSchema: schema({ browserId: browserIdProperty }),
-      handler(input) {
-        deps.reload(browserId(input))
-        return Promise.resolve({ ok: true })
+      async handler(input) {
+        return unwrapAutomationResult(await deps.automation.reload({ browserId: browserId(input) }))
       },
     },
   ]

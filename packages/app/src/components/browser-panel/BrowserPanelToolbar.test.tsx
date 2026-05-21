@@ -49,6 +49,7 @@ function renderToolbar(props: Partial<ComponentProps<typeof BrowserPanelToolbar>
         isLoading: false,
         open: true,
         screenshotCaptured: false,
+        viewportMode: "desktop",
         onBack: () => events.push("back"),
         onClose: () => events.push("close"),
         onDraftUrlChange: (value) => events.push(`draft:${value}`),
@@ -58,6 +59,9 @@ function renderToolbar(props: Partial<ComponentProps<typeof BrowserPanelToolbar>
         onOpen: () => events.push("open"),
         onReload: () => events.push("reload"),
         onScreenshot: () => events.push("screenshot"),
+        onViewportModeToggle: () => {
+          events.push("toggle-viewport")
+        },
         ...props,
       }),
     host,
@@ -84,12 +88,14 @@ describe("BrowserPanelToolbar", () => {
       "",
       "",
       "",
+      "",
     ])
     expect([...toolbar.host.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
       "Go back",
       "Go forward",
       "Reload page",
       "Navigate to URL",
+      "Switch to mobile viewport",
       "Take screenshot",
       "Annotate page",
       "More browser actions",
@@ -100,6 +106,7 @@ describe("BrowserPanelToolbar", () => {
       "Go forward",
       "Reload page",
       "Navigate to URL",
+      "Switch to mobile viewport",
       "Take screenshot",
       "Annotate page",
       "More browser actions unavailable",
@@ -110,6 +117,7 @@ describe("BrowserPanelToolbar", () => {
       "arrow-right",
       "reset",
       "enter",
+      "browser",
       "photo",
       "window-cursor",
       "dot-grid",
@@ -132,6 +140,60 @@ describe("BrowserPanelToolbar", () => {
     toolbar.host.remove()
   })
 
+  test("renders a mobile viewport toggle with accessible state and action", () => {
+    const toolbar = renderToolbar({ viewportMode: "desktop" })
+
+    const toggle = toolbar.host.querySelector('button[aria-label="Switch to mobile viewport"]') as HTMLButtonElement
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute("aria-pressed")).toBe("false")
+    expect(toggle.title).toBe("Switch to mobile viewport")
+
+    toggle.click()
+
+    expect(toolbar.events).toEqual(["toggle-viewport"])
+
+    toolbar.cleanup()
+    toolbar.host.remove()
+  })
+
+  test("announces active mobile viewport mode from the toolbar toggle", () => {
+    const toolbar = renderToolbar({ viewportMode: "mobile" })
+
+    const toggle = toolbar.host.querySelector('button[aria-label="Switch to desktop viewport"]') as HTMLButtonElement
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute("aria-pressed")).toBe("true")
+    expect(toggle.title).toBe("Switch to desktop viewport")
+
+    toolbar.cleanup()
+    toolbar.host.remove()
+  })
+
+  test("updates viewport toggle aria and class declaratively from viewport mode props", () => {
+    const toolbar = renderToolbar({ viewportMode: "desktop" })
+
+    expect(toolbar.host.querySelector('button[aria-label="Switch to mobile viewport"]')?.className).not.toContain("browser-panel-button-active")
+
+    toolbar.cleanup()
+    toolbar.host.remove()
+
+    const mobileToolbar = renderToolbar({ viewportMode: "mobile" })
+
+    const toggle = mobileToolbar.host.querySelector('button[aria-label="Switch to desktop viewport"]') as HTMLButtonElement
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute("aria-pressed")).toBe("true")
+    expect(toggle.className).toContain("browser-panel-button-active")
+
+    mobileToolbar.cleanup()
+    mobileToolbar.host.remove()
+  })
+
+  test("keeps viewport toggle state out of imperative toolbar effects", async () => {
+    const source = await Bun.file(new URL("./BrowserPanelToolbar.tsx", import.meta.url)).text()
+
+    expect(source).not.toContain("viewportButton?.setAttribute")
+    expect(source).not.toContain("viewportButton?.classList")
+  })
+
   test("keeps toolbar actions wired while preserving disabled states", () => {
     const toolbar = renderToolbar({ canGoBack: false, canGoForward: false, inspectDisabled: true, open: true })
 
@@ -139,16 +201,18 @@ describe("BrowserPanelToolbar", () => {
     expect((toolbar.host.querySelector('button[aria-label="Go forward"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Annotate page"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Reload page"]') as HTMLButtonElement).disabled).toBe(false)
+    expect((toolbar.host.querySelector('button[aria-label="Switch to mobile viewport"]') as HTMLButtonElement).disabled).toBe(false)
     expect((toolbar.host.querySelector('button[aria-label="Take screenshot"]') as HTMLButtonElement).disabled).toBe(false)
     expect((toolbar.host.querySelector('button[aria-label="More browser actions"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Close browser panel"]') as HTMLButtonElement).disabled).toBe(false)
 
     ;(toolbar.host.querySelector('button[aria-label="Reload page"]') as HTMLButtonElement).click()
+    ;(toolbar.host.querySelector('button[aria-label="Switch to mobile viewport"]') as HTMLButtonElement).click()
     ;(toolbar.host.querySelector('button[aria-label="Take screenshot"]') as HTMLButtonElement).click()
     ;(toolbar.host.querySelector('button[aria-label="Close browser panel"]') as HTMLButtonElement).click()
     ;(toolbar.host.querySelector('button[aria-label="Navigate to URL"]') as HTMLButtonElement).click()
 
-    expect(toolbar.events).toEqual(["reload", "screenshot", "close", "open"])
+    expect(toolbar.events).toEqual(["reload", "toggle-viewport", "screenshot", "close", "open"])
 
     toolbar.cleanup()
     toolbar.host.remove()
@@ -172,6 +236,7 @@ describe("BrowserPanelToolbar", () => {
     expect((toolbar.host.querySelector('button[aria-label="Go back"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Go forward"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Reload page"]') as HTMLButtonElement).disabled).toBe(true)
+    expect((toolbar.host.querySelector('button[aria-label="Switch to mobile viewport"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Take screenshot"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Annotate page"]') as HTMLButtonElement).disabled).toBe(true)
     expect((toolbar.host.querySelector('button[aria-label="Close browser panel"]') as HTMLButtonElement).disabled).toBe(true)

@@ -604,7 +604,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
-    void sendFollowupDraft({
+    const sent = sendFollowupDraft({
       client,
       sync,
       globalSync,
@@ -613,11 +613,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       optimisticBusy: sessionDirectory === projectDirectory,
       before: waitForWorktree,
     })
-      .then((sent) => {
-        if (!sent) return
-        input.clearAnnotations?.()
-      })
-      .catch((err) => {
+    input.clearAnnotations?.()
+
+    void sent.catch((err) => {
       pending.delete(session.id)
       if (sessionDirectory === projectDirectory) {
         sync.set("session_status", session.id, { type: "idle" })
@@ -629,7 +627,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       removeOptimisticMessage()
       restoreCommentItems(commentItems)
       restoreInput()
-      })
+    })
   }
 
   return {

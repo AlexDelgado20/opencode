@@ -29,6 +29,7 @@ const browserNavigations: string[] = []
 const browserCreated: Array<string | undefined> = []
 const openBrowserPanelCalls: Array<string | undefined> = []
 let config: { browser?: { integratedTools?: { enabled?: boolean } } } = {}
+let promptAsyncError: Error | undefined
 
 let params: { id?: string } = {}
 let selected = "/repo/worktree-a"
@@ -56,6 +57,7 @@ const clientFor = (directory: string) => {
       prompt: async () => ({ data: undefined }),
       promptAsync: async (input: { parts: unknown[] }) => {
         promptAsyncCalls.push({ directory, parts: input.parts })
+        if (promptAsyncError) throw promptAsyncError
         return { data: undefined }
       },
       command: async () => ({ data: undefined }),
@@ -257,6 +259,7 @@ beforeEach(() => {
   browserCreated.length = 0
   openBrowserPanelCalls.length = 0
   config = {}
+  promptAsyncError = undefined
   selected = "/repo/worktree-a"
   variant = undefined
   promptValue = [{ type: "text", content: "ls", start: 0, end: 2 }]
@@ -732,7 +735,7 @@ describe("prompt submit worktree selection", () => {
     ).toBe(true)
   })
 
-  test("clears annotations after a successful send", async () => {
+  test("clears annotations immediately after send captures annotation metadata", async () => {
     params = { id: "session-annotations" }
     promptValue = [{ type: "text", content: "review this", start: 0, end: 11 }]
     const cleared: string[] = []
@@ -782,9 +785,86 @@ describe("prompt submit worktree selection", () => {
     const event = { preventDefault: () => undefined } as unknown as Event
 
     await submit.handleSubmit(event)
-    await new Promise((resolve) => setTimeout(resolve, 0))
 
     expect(cleared).toEqual(["send"])
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(
+      promptAsyncCalls[0]?.parts.some(
+        (part) =>
+          typeof part === "object" &&
+          part !== null &&
+          "type" in part &&
+          part.type === "text" &&
+          "metadata" in part &&
+          typeof part.metadata === "object" &&
+          part.metadata !== null &&
+          "opencodeAnnotations" in part.metadata,
+      ),
+    ).toBe(true)
+  })
+
+  test("clears annotations immediately when prompt send fails", async () => {
+    params = { id: "session-annotations" }
+    promptValue = [{ type: "text", content: "review this", start: 0, end: 11 }]
+    promptAsyncError = new Error("send failed")
+    const cleared: string[] = []
+
+    const submit = createPromptSubmit({
+      info: () => ({ id: "session-annotations" }),
+      imageAttachments: () => [],
+      annotations: () => [
+        {
+          id: "annotation-1",
+          createdAt: 1,
+          pageTitle: "Pricing",
+          pageUrl: "https://opencode.ai/pricing",
+          userComment: "Clarify the CTA",
+          element: {
+            selector: "button[data-testid='cta']",
+            tagName: "button",
+            role: "button",
+            accessibleName: "Start free trial",
+            visibleText: "Start free trial",
+            attributes: {},
+            boundingBox: { x: 10, y: 20, width: 200, height: 44 },
+          },
+          preview: {},
+          context: {
+            nearbyDomSanitized: "Start free trial Compare plans",
+          },
+        } satisfies BrowserAnnotation,
+      ],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      clearAnnotations: () => {
+        cleared.push("send")
+      },
+      onSubmit: () => undefined,
+    })
+
+    const event = { preventDefault: () => undefined } as unknown as Event
+
+    await submit.handleSubmit(event)
+
+    expect(cleared).toEqual(["send"])
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(toasts).toContainEqual({
+      title: "prompt.toast.promptSendFailed.title",
+      description: "send failed",
+    })
   })
 
   test("clears annotations after queueing a draft", async () => {

@@ -70,4 +70,33 @@ describe("integrated browser agent tool server", () => {
       await server.stop()
     }
   })
+
+  test("returns a failed response when an integrated browser tool handler throws", async () => {
+    const server = await startIntegratedBrowserAgentToolServer({
+      tools: [
+        {
+          name: "browser_navigate",
+          description: "Navigate using the OpenCode integrated browser.",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          async handler() {
+            throw new Error("Browser automation failed: ERR_CONNECTION_REFUSED (-102) loading 'http://localhost:5027/'")
+          },
+        },
+      ],
+      token: "secret-token",
+    })
+
+    try {
+      const res = await fetch(new URL("/tool", server.url), {
+        method: "POST",
+        headers: { authorization: "Bearer secret-token", "content-type": "application/json" },
+        body: JSON.stringify({ tool: "browser_navigate", input: { url: "http://localhost:5027/" } }),
+      })
+
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ ok: false, error: "Browser automation failed: ERR_CONNECTION_REFUSED (-102) loading 'http://localhost:5027/'" })
+    } finally {
+      await server.stop()
+    }
+  })
 })

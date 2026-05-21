@@ -22,13 +22,20 @@ type BrowserPanelToolbarProps = {
   onOpen: () => void
   onReload: () => void
   onScreenshot: () => void
+  onViewportModeToggle: () => void | VoidFunction
   screenshotCaptured: boolean
   screenshotButtonRef?: (element: HTMLButtonElement) => void
+  viewportMode: "desktop" | "mobile"
 }
 
 export function BrowserPanelToolbar(props: BrowserPanelToolbarProps) {
   let screenshotButton: HTMLButtonElement | undefined
   let inspectButton: HTMLButtonElement | undefined
+  const viewportToggleLabel = () => (props.viewportMode === "mobile" ? "Switch to desktop viewport" : "Switch to mobile viewport")
+  const toggleViewportMode = () => {
+    const result = props.onViewportModeToggle()
+    if (typeof result === "function") result()
+  }
 
   createEffect(() => {
     screenshotButton?.setAttribute("aria-label", props.screenshotCaptured ? "Screenshot captured" : "Take screenshot")
@@ -100,6 +107,17 @@ export function BrowserPanelToolbar(props: BrowserPanelToolbarProps) {
       </div>
 
       <div class="browser-panel-toolbar-group browser-panel-toolbar-group-end">
+        <button
+          type="button"
+          class={`browser-panel-button${props.viewportMode === "mobile" ? " browser-panel-button-active" : ""}`}
+          onClick={toggleViewportMode}
+          disabled={!props.open}
+          aria-pressed={props.viewportMode === "mobile"}
+          aria-label={viewportToggleLabel()}
+          title={viewportToggleLabel()}
+        >
+          <Icon size="small" name="browser" />
+        </button>
         <button
           type="button"
           class={`browser-panel-button${props.screenshotCaptured ? " browser-panel-button-captured" : ""}`}

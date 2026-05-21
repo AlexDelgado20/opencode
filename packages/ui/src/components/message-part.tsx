@@ -57,6 +57,7 @@ import { patchFiles } from "./apply-patch-file"
 import { animate } from "motion"
 import { useLocation } from "@solidjs/router"
 import { attached, inline, kind } from "./message-file"
+import { annotationIndicatorLabel, visibleUserText } from "./message-annotation"
 
 function ShellSubmessage(props: { text: string; animate?: boolean }) {
   let widthRef: HTMLSpanElement | undefined
@@ -1012,11 +1013,8 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
   const copied = () => state.copied
   const busy = () => state.busy
 
-  const textPart = createMemo(
-    () => props.parts?.find((p) => p.type === "text" && !(p as TextPart).synthetic) as TextPart | undefined,
-  )
-
-  const text = createMemo(() => textPart()?.text || "")
+  const text = createMemo(() => visibleUserText(props.parts ?? []))
+  const annotationLabel = createMemo(() => annotationIndicatorLabel(props.parts ?? []))
 
   const files = createMemo(() => (props.parts?.filter((p) => p.type === "file") as FilePart[]) ?? [])
 
@@ -1111,12 +1109,17 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
           </For>
         </div>
       </Show>
-      <Show when={text()}>
+      <Show when={text() || annotationLabel()}>
         <>
           <div data-slot="user-message-body">
-            <div data-slot="user-message-text">
-              <HighlightedText text={text()} references={inlineFiles()} agents={agents()} />
-            </div>
+            <Show when={text()}>
+              <div data-slot="user-message-text">
+                <HighlightedText text={text()} references={inlineFiles()} agents={agents()} />
+              </div>
+            </Show>
+            <Show when={annotationLabel()}>
+              <div data-slot="user-message-annotation-indicator">{annotationLabel()}</div>
+            </Show>
           </div>
           <div data-slot="user-message-copy-wrapper">
             <Show when={metaHead() || metaTail()}>

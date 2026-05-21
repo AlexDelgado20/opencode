@@ -244,6 +244,28 @@
   height: calc(100% - 41px);
 }
 
+.browser-page-view-mobile {
+  overflow: hidden;
+  background: color-mix(in srgb, var(--background-base) 88%, var(--surface-raised-base));
+}
+
+.browser-page-view-mobile::before {
+  content: "";
+  position: absolute;
+  top: var(--browser-mobile-frame-top, 0);
+  left: var(--browser-mobile-frame-left, 0);
+  width: var(--browser-mobile-frame-width, 100%);
+  height: var(--browser-mobile-frame-height, 100%);
+  border: 1px solid var(--border-base);
+  box-sizing: border-box;
+  background: var(--surface-base);
+  pointer-events: none;
+}
+
+.browser-page-view-mobile .browser-panel-view {
+  background: transparent;
+}
+
 .browser-panel-view {
   width: 100%;
   height: 100%;

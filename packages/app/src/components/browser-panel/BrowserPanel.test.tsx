@@ -463,6 +463,22 @@ describe("BrowserPanel", () => {
     })
   })
 
+  test("centers and clamps browser view bounds for mobile viewport mode", () => {
+    expect(
+      getBrowserPanelBounds(
+        { height: 600, left: 10, top: 20, width: 800 } as Pick<DOMRect, "height" | "left" | "top" | "width">,
+        "mobile",
+      ),
+    ).toEqual({ height: 600, width: 390, x: 215, y: 20 })
+
+    expect(
+      getBrowserPanelBounds(
+        { height: 600, left: 10, top: 20, width: 320 } as Pick<DOMRect, "height" | "left" | "top" | "width">,
+        "mobile",
+      ),
+    ).toEqual({ height: 600, width: 320, x: 10, y: 20 })
+  })
+
   test("stores completed inspect results from the page overlay", () => {
     const calls: BrowserInspectResult[] = []
 
@@ -660,6 +676,145 @@ describe("BrowserPanel", () => {
     expect(annotations.store.panelOpen).toBe(false)
     expect(api.calls.hide).toHaveLength(1)
     expect(api.calls.stopInspectMode).toBe(1)
+  })
+
+  test("toggles mobile viewport mode and resyncs centered native bounds", async () => {
+    const api = createBrowserApi()
+    window.api = { browser: api.browser } as typeof window.api
+
+    await mountPanel({ panelOpen: true })
+
+    const view = document.querySelector(".browser-panel-view") as HTMLDivElement
+    expect(view).toBeTruthy()
+    view.getBoundingClientRect = () => ({ height: 600, left: 10, top: 20, width: 800 } as DOMRect)
+    api.calls.setBounds.length = 0
+
+    getButtonByLabel("Switch to mobile viewport").click()
+    await flush()
+
+    expect(api.calls.setBounds).toContainEqual({ bounds: { height: 600, width: 390, x: 215, y: 20 }, browserId: undefined })
+  })
+
+  test("aligns the mobile decorative frame to the same viewport rect as native bounds", async () => {
+    const api = createBrowserApi()
+    window.api = { browser: api.browser } as typeof window.api
+
+    await mountPanel({ panelOpen: true })
+
+    const view = document.querySelector(".browser-panel-view") as HTMLDivElement
+    const page = document.querySelector(".browser-page-view") as HTMLDivElement
+    expect(view).toBeTruthy()
+    expect(page).toBeTruthy()
+    view.getBoundingClientRect = () => ({ height: 600, left: 10, top: 20, width: 800 } as DOMRect)
+    api.calls.setBounds.length = 0
+
+    getButtonByLabel("Switch to mobile viewport").click()
+    await flush()
+
+    expect(api.calls.setBounds).toContainEqual({ bounds: { height: 600, width: 390, x: 215, y: 20 }, browserId: undefined })
+    expect(page.style.getPropertyValue("--browser-mobile-frame-left")).toBe("205px")
+    expect(page.style.getPropertyValue("--browser-mobile-frame-top")).toBe("0px")
+    expect(page.style.getPropertyValue("--browser-mobile-frame-width")).toBe("390px")
+    expect(page.style.getPropertyValue("--browser-mobile-frame-height")).toBe("600px")
+  })
+
+  test("aligns mobile frame and annotations from vertical viewport offset", async () => {
+    const api = createBrowserApi()
+    window.api = { browser: api.browser } as typeof window.api
+
+    await mountPanel({
+      annotations: [createBrowserAnnotation("first", 12, 24)],
+      panelOpen: true,
+      pendingAnnotation: createPendingAnnotation(48, 72),
+    })
+
+    const view = document.querySelector(".browser-panel-view") as HTMLDivElement
+    const page = document.querySelector(".browser-page-view") as HTMLDivElement
+    expect(view).toBeTruthy()
+    expect(page).toBeTruthy()
+    view.getBoundingClientRect = () => ({ height: 600, left: 10, top: -20, width: 800 } as DOMRect)
+
+    getButtonByLabel("Switch to mobile viewport").click()
+    await flush()
+
+    expect(api.calls.setBounds).toContainEqual({ bounds: { height: 600, width: 390, x: 215, y: 0 }, browserId: undefined })
+    expect(page.style.getPropertyValue("--browser-mobile-frame-top")).toBe("20px")
+    expect(getAnnotationMarker(1).style.left).toBe("217px")
+    expect(getAnnotationMarker(1).style.top).toBe("44px")
+    expect(getAnnotationEditor().style.left).toBe("357px")
+    expect(getAnnotationEditor().style.top).toBe("92px")
+  })
+
+  test("keeps the mobile decorative frame border inside the viewport rect", async () => {
+    const css = await Bun.file(new URL("./BrowserPanel.css", import.meta.url)).text()
+    const frameRule = css.match(/\.browser-page-view-mobile::before\s*{[^}]+}/)?.[0] ?? ""
+
+    expect(frameRule).toContain("box-sizing: border-box;")
+  })
+
+  test("keeps the mobile decorative frame as an exact rectangular viewport border", async () => {
+    const css = await Bun.file(new URL("./BrowserPanel.css", import.meta.url)).text()
+    const frameRule = css.match(/\.browser-page-view-mobile::before\s*{[^}]+}/)?.[0] ?? ""
+
+    expect(frameRule).not.toContain("border-radius")
+    expect(frameRule).not.toContain("box-shadow")
+  })
+
+  test("mobile viewport mode clamps native bounds to narrow panel width", async () => {
+    const api = createBrowserApi()
+    window.api = { browser: api.browser } as typeof window.api
+
+    await mountPanel({ panelOpen: true })
+
+    const view = document.querySelector(".browser-panel-view") as HTMLDivElement
+    expect(view).toBeTruthy()
+    view.getBoundingClientRect = () => ({ height: 600, left: 10, top: 20, width: 320 } as DOMRect)
+    api.calls.setBounds.length = 0
+
+    getButtonByLabel("Switch to mobile viewport").click()
+    await flush()
+
+    expect(api.calls.setBounds).toContainEqual({ bounds: { height: 600, width: 320, x: 10, y: 20 }, browserId: undefined })
+  })
+
+  test("positions mobile viewport annotations from the centered viewport offset", async () => {
+    const api = createBrowserApi()
+    window.api = { browser: api.browser } as typeof window.api
+
+    await mountPanel({
+      annotations: [createBrowserAnnotation("first", 12, 24)],
+      panelOpen: true,
+      pendingAnnotation: createPendingAnnotation(48, 72),
+    })
+
+    const view = document.querySelector(".browser-panel-view") as HTMLDivElement
+    expect(view).toBeTruthy()
+    view.getBoundingClientRect = () => ({ height: 600, left: 10, top: 20, width: 800 } as DOMRect)
+
+    getButtonByLabel("Switch to mobile viewport").click()
+    await flush()
+
+    expect(getAnnotationMarker(1).style.left).toBe("217px")
+    expect(getAnnotationMarker(1).style.top).toBe("24px")
+    expect(getAnnotationEditor().style.left).toBe("357px")
+    expect(getAnnotationEditor().style.top).toBe("72px")
+  })
+
+  test("keeps mobile annotation positions unshifted when the viewport is clamped to panel width", async () => {
+    const api = createBrowserApi()
+    window.api = { browser: api.browser } as typeof window.api
+
+    await mountPanel({ annotations: [createBrowserAnnotation("first", 12, 24)], panelOpen: true })
+
+    const view = document.querySelector(".browser-panel-view") as HTMLDivElement
+    expect(view).toBeTruthy()
+    view.getBoundingClientRect = () => ({ height: 600, left: 10, top: 20, width: 320 } as DOMRect)
+
+    getButtonByLabel("Switch to mobile viewport").click()
+    await flush()
+
+    expect(getAnnotationMarker(1).style.left).toBe("12px")
+    expect(getAnnotationMarker(1).style.top).toBe("24px")
   })
 
   test("drives navigation actions from the rendered toolbar", async () => {

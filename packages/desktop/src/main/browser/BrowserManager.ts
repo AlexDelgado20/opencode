@@ -386,8 +386,9 @@ export function hideBrowserView(browserId?: BrowserId) {
 
 export async function navigate(url: string, browserId?: BrowserId) {
   const browser = getOrCreateBrowser(browserId)
-  if (!browser) return
+  if (!browser) return false
   await browser.view.webContents.loadURL(getNavigationUrl(url))
+  return true
 }
 
 export function goBack(browserId?: BrowserId) {
@@ -558,7 +559,7 @@ export function getBrowserPanelState(browserId?: BrowserId): BrowserPanelState {
 }
 
 export async function click(selector: string, browserId?: BrowserId) {
-  await evaluateInBrowser<void>(browserDomScript(`
+  return await evaluateInBrowser<boolean>(browserDomScript(`
       const element = safeQuerySelector(${JSON.stringify(selector)})
       if (!(element instanceof HTMLElement)) return false
       element.focus()
@@ -682,7 +683,7 @@ export function runPlaywrightCode(code: string, browserId?: BrowserId): Promise<
 }
 
 export async function typeText(selector: string, text: string, browserId?: BrowserId) {
-  await evaluateInBrowser<void>(browserDomScript(`
+  return await evaluateInBrowser<boolean>(browserDomScript(`
       const element = safeQuerySelector(${JSON.stringify(selector)})
       if (!(element instanceof HTMLElement)) return false
       element.focus()
