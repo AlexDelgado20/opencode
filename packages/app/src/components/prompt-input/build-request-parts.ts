@@ -113,9 +113,12 @@ const createBrowserToolsMetadata = (enabled: boolean, available: boolean) => ({
   opencodeBrowserTools: { enabled, available },
 })
 
-const formatAnnotationNote = (annotations: AnnotationContext[]) => {
+const formatAnnotationNote = (annotations: AnnotationContext[], imageCount: number) => {
   const count = annotations.length
-  return `The user attached ${count} browser annotation${count === 1 ? "" : "s"} as compact JSON context. Use browser.annotation.get_detail with an annotation id if you need more detail.\n${JSON.stringify(annotations)}`
+  const imageNote = imageCount > 0
+    ? `\n\nAttached screenshot${imageCount > 1 ? "s" : ""} of the highlighted element${imageCount > 1 ? "s" : ""} ${imageCount > 1 ? "are" : "is"} included below as image${imageCount > 1 ? "s" : ""} for visual evidence.`
+    : ""
+  return `The user attached ${count} browser annotation${count === 1 ? "" : "s"} as compact JSON context. Use browser.annotation.get_detail with an annotation id if you need more detail.${imageNote}\n${JSON.stringify(annotations)}`
 }
 
 const toOptimisticPart = (part: PromptRequestPart, sessionID: string, messageID: string): Part => {
@@ -258,15 +261,30 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
     } satisfies PromptRequestPart
   })
 
+  const annotationImages = input.annotations?.length
+    ? input.annotations.flatMap((annotation, index) => {
+        const crop = annotation.preview.screenshotCrop
+        if (!crop) return []
+        return [{
+          id: Identifier.ascending("part"),
+          type: "file" as const,
+          mime: "image/png",
+          url: crop,
+          filename: `annotation-${index + 1}.png`,
+        } satisfies PromptRequestPart]
+      })
+    : []
+
   const annotations = input.annotations?.length
     ? [
         {
           id: Identifier.ascending("part"),
           type: "text",
-          text: formatAnnotationNote(input.annotations.map(compactAnnotation)),
+          text: formatAnnotationNote(input.annotations.map(compactAnnotation), annotationImages.length),
           synthetic: true,
           metadata: createAnnotationMetadata(input.annotations),
         } satisfies PromptRequestPart,
+        ...annotationImages,
       ]
     : []
 
